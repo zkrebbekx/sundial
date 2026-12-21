@@ -61,7 +61,10 @@ func TestScheduleJSONRoundTrip(t *testing.T) {
 func TestDayTimeJSON(t *testing.T) {
 	t.Run("Given DayTime values", func(t *testing.T) {
 		t.Run("When marshalled and unmarshalled", func(t *testing.T) {
-			raw, _ := json.Marshal(At(9, 5, 30))
+			raw, err := json.Marshal(At(9, 5, 30))
+			if err != nil {
+				t.Fatal(err)
+			}
 			if string(raw) != `"09:05:30"` {
 				t.Fatalf("marshal = %s, want \"09:05:30\"", raw)
 			}
@@ -94,7 +97,10 @@ func TestDayTimeJSON(t *testing.T) {
 func TestDateJSON(t *testing.T) {
 	t.Run("Given Date values", func(t *testing.T) {
 		t.Run("When marshalled and unmarshalled", func(t *testing.T) {
-			raw, _ := json.Marshal(On(2026, time.December, 25))
+			raw, err := json.Marshal(On(2026, time.December, 25))
+			if err != nil {
+				t.Fatal(err)
+			}
 			if string(raw) != `"2026-12-25"` {
 				t.Fatalf("marshal = %s, want \"2026-12-25\"", raw)
 			}

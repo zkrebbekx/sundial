@@ -264,10 +264,10 @@ func TestGolden9SnapshotRoundTrip(t *testing.T) {
 			t.Run("Then Breached and Remaining match the original thereafter", func(t *testing.T) {
 				now := ts(loc, 1, 16, 0)
 				if rest.Breached(now) != tm.Breached(now) {
-					t.Fatalf("Breached mismatch after restore")
+					t.Fatal("Breached mismatch after restore")
 				}
 				if rest.Remaining(now) != tm.Remaining(now) {
-					t.Fatalf("Remaining mismatch after restore")
+					t.Fatal("Remaining mismatch after restore")
 				}
 			})
 		})

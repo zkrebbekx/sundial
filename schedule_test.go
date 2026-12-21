@@ -139,9 +139,9 @@ func TestAddWorkingRoundTripProperty(t *testing.T) {
 	base := time.Date(2025, 3, 7, 8, 30, 0, 0, loc)
 	t.Run("Given a lunch-split schedule with holidays across a DST transition", func(t *testing.T) {
 		t.Run("When Add then Working is applied for many random starts and budgets", func(t *testing.T) {
-			r := rand.New(rand.NewSource(1))
+			r := rand.New(rand.NewSource(1)) //nolint:gosec // G404: seeded so a failure replays; nothing here is secret.
 			t.Run("Then Working(start, Add(start,d)) == d to the nanosecond", func(t *testing.T) {
-				for i := 0; i < 4000; i++ {
+				for range 4000 {
 					start := base.Add(time.Duration(r.Intn(60*24*60)) * time.Minute) // up to ~60 days out
 					d := time.Duration(r.Int63n(int64(200 * time.Hour)))             // up to 200 working hours
 					landed := s.Add(start, d)

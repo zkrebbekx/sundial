@@ -1,6 +1,7 @@
 package sundial
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 )
@@ -26,6 +27,11 @@ func At(hour, minute, second int) DayTime {
 	return DayTime{Hour: hour, Min: minute, Sec: second}
 }
 
+// String renders the DayTime as HH:MM:SS.
+func (dt DayTime) String() string {
+	return fmt.Sprintf("%02d:%02d:%02d", dt.Hour, dt.Min, dt.Sec)
+}
+
 // since returns the duration from midnight to the DayTime.
 func (dt DayTime) since() time.Duration {
 	return time.Duration(dt.Hour)*time.Hour +
@@ -49,18 +55,13 @@ func (dt DayTime) valid() bool {
 	return true
 }
 
-// String renders the DayTime as HH:MM:SS.
-func (dt DayTime) String() string {
-	return fmt.Sprintf("%02d:%02d:%02d", dt.Hour, dt.Min, dt.Sec)
-}
-
 // Window is a single contiguous stretch of working time within a day, expressed
 // as civil [DayTime] bounds in the [Schedule]'s Loc. Occupancy is half-open:
 // [Open, Close). A day may hold several non-overlapping windows in ascending
 // order (for example a lunch break splits 09:00–12:00 and 13:00–17:00).
 type Window struct {
-	Open  DayTime
-	Close DayTime
+	Open  DayTime `json:"Open"`
+	Close DayTime `json:"Close"`
 }
 
 // valid reports whether the window's bounds are well-formed and Open is
@@ -83,25 +84,22 @@ func On(year int, month time.Month, day int) Date {
 	return Date{Year: year, Month: month, Day: day}
 }
 
+// String renders the Date as YYYY-MM-DD.
+func (d Date) String() string {
+	return fmt.Sprintf("%04d-%02d-%02d", d.Year, int(d.Month), d.Day)
+}
+
 // valid reports whether the Date names a plausible calendar day.
 func (d Date) valid() bool {
 	return d.Month >= time.January && d.Month <= time.December && d.Day >= 1 && d.Day <= 31
 }
 
 // before reports whether d falls strictly before o in calendar order.
-func (d Date) before(o Date) bool {
-	if d.Year != o.Year {
-		return d.Year < o.Year
-	}
-	if d.Month != o.Month {
-		return d.Month < o.Month
-	}
-	return d.Day < o.Day
-}
+func (d Date) before(o Date) bool { return d.compare(o) < 0 }
 
-// String renders the Date as YYYY-MM-DD.
-func (d Date) String() string {
-	return fmt.Sprintf("%04d-%02d-%02d", d.Year, int(d.Month), d.Day)
+// compare orders two dates: -1 if d is earlier than o, 0 if equal, +1 if later.
+func (d Date) compare(o Date) int {
+	return cmp.Or(cmp.Compare(d.Year, o.Year), cmp.Compare(d.Month, o.Month), cmp.Compare(d.Day, o.Day))
 }
 
 // Holidays builds a holiday set from a list of dates, for use as a
@@ -174,53 +172,6 @@ func (s Schedule) Validate() error {
 		}
 	}
 	return nil
-}
-
-// weeklyWorking is the total civil working time in one week. It is used only as
-// a positivity check: a schedule with zero weekly working time can never
-// advance a positive budget, so [Schedule.Add] refuses to loop on it.
-func (s Schedule) weeklyWorking() time.Duration {
-	var sum time.Duration
-	for wd := range s.Week {
-		for _, w := range s.Week[wd] {
-			sum += w.Close.since() - w.Open.since()
-		}
-	}
-	return sum
-}
-
-// civil returns the calendar [Date] that instant t falls on, in the Schedule's
-// Loc.
-func (s Schedule) civil(t time.Time) Date {
-	y, m, d := t.In(s.Loc).Date()
-	return Date{Year: y, Month: m, Day: d}
-}
-
-// next returns the calendar date after d, rolling over months and years, in the
-// Schedule's Loc. Advancing by a civil day (rather than 24h) keeps date walks
-// immune to DST.
-func (s Schedule) next(d Date) Date {
-	y, m, dd := time.Date(d.Year, d.Month, d.Day+1, 0, 0, 0, 0, s.Loc).Date()
-	return Date{Year: y, Month: m, Day: dd}
-}
-
-// weekday returns the [time.Weekday] of civil date d in the Schedule's Loc.
-func (s Schedule) weekday(d Date) time.Weekday {
-	return time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, s.Loc).Weekday()
-}
-
-// at resolves a civil (date, time-of-day) pair to a real instant in the
-// Schedule's Loc. [time.Date] applies the zone's DST rules, so a Close of
-// 24:00:00 resolves to the following midnight and a window that does not span a
-// transition keeps its civil length.
-func (s Schedule) at(d Date, dt DayTime) time.Time {
-	return time.Date(d.Year, d.Month, d.Day, dt.Hour, dt.Min, dt.Sec, 0, s.Loc)
-}
-
-// isHoliday reports whether civil date d is a full-day closure.
-func (s Schedule) isHoliday(d Date) bool {
-	_, ok := s.Holidays[d]
-	return ok
 }
 
 // Working reports the working duration contained in the half-open interval
@@ -312,4 +263,51 @@ func (s Schedule) Add(start time.Time, d time.Duration) time.Time {
 			remaining -= avail
 		}
 	}
+}
+
+// weeklyWorking is the total civil working time in one week. It is used only as
+// a positivity check: a schedule with zero weekly working time can never
+// advance a positive budget, so [Schedule.Add] refuses to loop on it.
+func (s Schedule) weeklyWorking() time.Duration {
+	var sum time.Duration
+	for wd := range s.Week {
+		for _, w := range s.Week[wd] {
+			sum += w.Close.since() - w.Open.since()
+		}
+	}
+	return sum
+}
+
+// civil returns the calendar [Date] that instant t falls on, in the Schedule's
+// Loc.
+func (s Schedule) civil(t time.Time) Date {
+	y, m, d := t.In(s.Loc).Date()
+	return Date{Year: y, Month: m, Day: d}
+}
+
+// next returns the calendar date after d, rolling over months and years, in the
+// Schedule's Loc. Advancing by a civil day (rather than 24h) keeps date walks
+// immune to DST.
+func (s Schedule) next(d Date) Date {
+	y, m, dd := time.Date(d.Year, d.Month, d.Day+1, 0, 0, 0, 0, s.Loc).Date()
+	return Date{Year: y, Month: m, Day: dd}
+}
+
+// weekday returns the [time.Weekday] of civil date d in the Schedule's Loc.
+func (s Schedule) weekday(d Date) time.Weekday {
+	return time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, s.Loc).Weekday()
+}
+
+// at resolves a civil (date, time-of-day) pair to a real instant in the
+// Schedule's Loc. [time.Date] applies the zone's DST rules, so a Close of
+// 24:00:00 resolves to the following midnight and a window that does not span a
+// transition keeps its civil length.
+func (s Schedule) at(d Date, dt DayTime) time.Time {
+	return time.Date(d.Year, d.Month, d.Day, dt.Hour, dt.Min, dt.Sec, 0, s.Loc)
+}
+
+// isHoliday reports whether civil date d is a full-day closure.
+func (s Schedule) isHoliday(d Date) bool {
+	_, ok := s.Holidays[d]
+	return ok
 }

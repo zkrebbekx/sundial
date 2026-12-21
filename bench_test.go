@@ -5,11 +5,6 @@ import (
 	"time"
 )
 
-var (
-	benchDur  time.Duration
-	benchTime time.Time
-)
-
 // benchLoc loads a real zone once for the benchmarks, falling back to UTC if the
 // zone database is unavailable so benchmarks still run.
 func benchLoc() *time.Location {
@@ -35,9 +30,8 @@ func BenchmarkWorkingMultiWeek(b *testing.B) {
 	from := time.Date(2026, 1, 1, 8, 0, 0, 0, loc)
 	to := time.Date(2026, 2, 15, 15, 0, 0, 0, loc) // ~6 weeks
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		benchDur = s.Working(from, to)
+	for b.Loop() {
+		s.Working(from, to)
 	}
 }
 
@@ -49,9 +43,8 @@ func BenchmarkAddLargeBudget(b *testing.B) {
 	start := time.Date(2026, 1, 1, 9, 0, 0, 0, loc)
 	budget := 2000 * time.Hour // ~250 working days
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		benchTime = s.Add(start, budget)
+	for b.Loop() {
+		s.Add(start, budget)
 	}
 }
 

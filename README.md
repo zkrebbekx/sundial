@@ -26,7 +26,7 @@ exactly once. `sundial` is that computation, extracted and made storage-free.
   fired-at instant — poll as often as you like without double-paging.
 - **Serializable state.** Snapshot the timer, persist it however you like, and
   restore to resume exactly — escalation stays idempotent across a restart.
-- **Zero dependencies.** Standard library only. Go 1.23+.
+- **Zero dependencies.** Standard library only. Go 1.26+.
 
 ```go
 import "github.com/zkrebbekx/sundial"

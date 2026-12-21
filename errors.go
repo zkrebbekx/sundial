@@ -40,4 +40,8 @@ var (
 	// Config. A Snapshot produced by [Timer.Snapshot] is always well-formed;
 	// this guards against a corrupt or hand-built one.
 	ErrBadSnapshot = errors.New("sundial: malformed snapshot")
+
+	// ErrBadValue is returned when a JSON string does not parse as a [DayTime]
+	// or a [Date].
+	ErrBadValue = errors.New("sundial: invalid")
 )

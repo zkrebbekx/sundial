@@ -78,7 +78,7 @@ func (c Config) validate() error {
 }
 
 // pause is one clock-stopped interval. While open (no resume yet) it freezes
-// elapsed working time; once closed, its working time is excluded and shifts the
+// elapsedAt working time; once closed, its working time is excluded and shifts the
 // due instant later.
 type pause struct {
 	start time.Time
@@ -134,87 +134,13 @@ func (t *Timer) Start() time.Time {
 	return t.start
 }
 
-// advance clamps at forward to the highest pause/resume instant observed,
-// keeping the pause timeline monotonic and non-overlapping even if the caller
-// supplies an out-of-order instant. It must be called under the lock.
-func (t *Timer) advance(at time.Time) time.Time {
-	if at.Before(t.clock) {
-		at = t.clock
-	}
-	t.clock = at
-	return at
-}
-
-// isPaused reports whether the last pause is still open. Must hold the lock.
-func (t *Timer) isPaused() bool {
-	return len(t.pauses) > 0 && t.pauses[len(t.pauses)-1].open
-}
-
-// elapsed is the working time consumed from start as of now: the working time
-// in [start, now) minus the working time inside every pause interval up to now.
-// An open pause is clamped at now, so it freezes elapsed at the pause instant.
-// Must hold the lock.
-func (t *Timer) elapsed(now time.Time) time.Duration {
-	e := t.cfg.Schedule.Working(t.start, now)
-	for _, p := range t.pauses {
-		end := p.end
-		if p.open || now.Before(end) {
-			end = now
-		}
-		e -= t.cfg.Schedule.Working(p.start, end)
-	}
-	if e < 0 {
-		e = 0
-	}
-	return e
-}
-
-// closedPausedWorking is the working time inside all closed pauses up to upTo.
-// Open pauses are excluded: a due-instant projection assumes the clock resumes,
-// so only completed pauses shift it. Must hold the lock.
-func (t *Timer) closedPausedWorking(upTo time.Time) time.Duration {
-	var sum time.Duration
-	for _, p := range t.pauses {
-		if p.open {
-			continue
-		}
-		end := p.end
-		if upTo.Before(end) {
-			end = upTo
-		}
-		sum += t.cfg.Schedule.Working(p.start, end)
-	}
-	return sum
-}
-
-// firingInstant is the wall-clock instant at which elapsed working time reaches
-// threshold, accounting for completed pauses that push it later. It solves
-// f = Add(start, threshold + closedPausedWorking(f)) by monotone iteration to a
-// fixpoint: each step either settles or advances f past another pause boundary,
-// so it converges within one step per pause. Must hold the lock.
-func (t *Timer) firingInstant(threshold time.Duration) time.Time {
-	if threshold <= 0 {
-		return t.start
-	}
-	frontier := t.cfg.Schedule.Add(t.start, threshold)
-	for i := 0; i < len(t.pauses)+2; i++ {
-		pw := t.closedPausedWorking(frontier)
-		next := t.cfg.Schedule.Add(t.start, threshold+pw)
-		if next.Equal(frontier) {
-			return frontier
-		}
-		frontier = next
-	}
-	return frontier
-}
-
 // Elapsed reports the working time consumed since start as of now, excluding
 // paused intervals. It is zero for a now at or before start and never exceeds
 // the working time the schedule places in the interval.
 func (t *Timer) Elapsed(now time.Time) time.Duration {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.elapsed(now)
+	return t.elapsedAt(now)
 }
 
 // DueAt reports the wall-clock instant the Budget is exhausted: Add(start,
@@ -237,7 +163,7 @@ func (t *Timer) DueAt() time.Time {
 func (t *Timer) Remaining(now time.Time) time.Duration {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if r := t.cfg.Budget - t.elapsed(now); r > 0 {
+	if r := t.cfg.Budget - t.elapsedAt(now); r > 0 {
 		return r
 	}
 	return 0
@@ -250,7 +176,7 @@ func (t *Timer) Remaining(now time.Time) time.Duration {
 func (t *Timer) Breached(now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	b := t.elapsed(now) >= t.cfg.Budget
+	b := t.elapsedAt(now) >= t.cfg.Budget
 	if b && !t.breached {
 		t.breached = true
 		t.breachedAt = t.firingInstant(t.cfg.Budget)
@@ -316,7 +242,7 @@ func (t *Timer) Paused() bool {
 func (t *Timer) Fired(now time.Time) []Firing {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	e := t.elapsed(now)
+	e := t.elapsedAt(now)
 	var out []Firing
 	for i, lv := range t.cfg.Levels {
 		if e < lv.At {
@@ -330,4 +256,78 @@ func (t *Timer) Fired(now time.Time) []Firing {
 		out = append(out, Firing{Level: lv, At: at})
 	}
 	return out
+}
+
+// advance clamps at forward to the highest pause/resume instant observed,
+// keeping the pause timeline monotonic and non-overlapping even if the caller
+// supplies an out-of-order instant. It must be called under the lock.
+func (t *Timer) advance(at time.Time) time.Time {
+	if at.Before(t.clock) {
+		at = t.clock
+	}
+	t.clock = at
+	return at
+}
+
+// isPaused reports whether the last pause is still open. Must hold the lock.
+func (t *Timer) isPaused() bool {
+	return len(t.pauses) > 0 && t.pauses[len(t.pauses)-1].open
+}
+
+// elapsedAt is the working time consumed from start as of now: the working time
+// in [start, now) minus the working time inside every pause interval up to now.
+// An open pause is clamped at now, so it freezes elapsed at the pause instant.
+// Must hold the lock.
+func (t *Timer) elapsedAt(now time.Time) time.Duration {
+	e := t.cfg.Schedule.Working(t.start, now)
+	for _, p := range t.pauses {
+		end := p.end
+		if p.open || now.Before(end) {
+			end = now
+		}
+		e -= t.cfg.Schedule.Working(p.start, end)
+	}
+	if e < 0 {
+		e = 0
+	}
+	return e
+}
+
+// closedPausedWorking is the working time inside all closed pauses up to upTo.
+// Open pauses are excluded: a due-instant projection assumes the clock resumes,
+// so only completed pauses shift it. Must hold the lock.
+func (t *Timer) closedPausedWorking(upTo time.Time) time.Duration {
+	var sum time.Duration
+	for _, p := range t.pauses {
+		if p.open {
+			continue
+		}
+		end := p.end
+		if upTo.Before(end) {
+			end = upTo
+		}
+		sum += t.cfg.Schedule.Working(p.start, end)
+	}
+	return sum
+}
+
+// firingInstant is the wall-clock instant at which elapsed working time reaches
+// threshold, accounting for completed pauses that push it later. It solves
+// f = Add(start, threshold + closedPausedWorking(f)) by monotone iteration to a
+// fixpoint: each step either settles or advances f past another pause boundary,
+// so it converges within one step per pause. Must hold the lock.
+func (t *Timer) firingInstant(threshold time.Duration) time.Time {
+	if threshold <= 0 {
+		return t.start
+	}
+	frontier := t.cfg.Schedule.Add(t.start, threshold)
+	for i := 0; i < len(t.pauses)+2; i++ {
+		pw := t.closedPausedWorking(frontier)
+		next := t.cfg.Schedule.Add(t.start, threshold+pw)
+		if next.Equal(frontier) {
+			return frontier
+		}
+		frontier = next
+	}
+	return frontier
 }
