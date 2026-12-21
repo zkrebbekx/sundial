@@ -43,8 +43,8 @@ func TestPropertyRoundTripAndFired(t *testing.T) {
 		base := time.Date(2025, 3, 7, 5, 0, 0, 0, loc)
 		t.Run("When exercised over many seeds", func(t *testing.T) {
 			t.Run("Then round-trip holds, Fired is stable and monotone, and nothing panics", func(t *testing.T) {
-				for seed := int64(0); seed < 200; seed++ {
-					r := rand.New(rand.NewSource(seed))
+				for seed := range int64(200) {
+					r := rand.New(rand.NewSource(seed)) //nolint:gosec // G404: seeded so a failure replays; nothing here is secret.
 					s := randSchedule(loc, r)
 					if err := s.Validate(); err != nil {
 						t.Fatalf("seed %d: generated schedule invalid: %v", seed, err)
@@ -73,7 +73,7 @@ func TestPropertyRoundTripAndFired(t *testing.T) {
 					firedAt := map[string]time.Time{}
 					prevCount := 0
 					now := start
-					for step := 0; step < 40; step++ {
+					for range 40 {
 						now = now.Add(time.Duration(r.Intn(6*60)) * time.Minute)
 						switch r.Intn(6) {
 						case 0:
@@ -121,7 +121,8 @@ func FuzzRoundTrip(f *testing.F) {
 		if len(data) < 8 {
 			t.Skip()
 		}
-		r := rand.New(rand.NewSource(int64(data[0])<<24 | int64(data[1])<<16 | int64(data[2])<<8 | int64(data[3])))
+		seed := int64(data[0])<<24 | int64(data[1])<<16 | int64(data[2])<<8 | int64(data[3])
+		r := rand.New(rand.NewSource(seed)) //nolint:gosec // G404: seeded so a failure replays; nothing here is secret.
 		s := randSchedule(loc, r)
 
 		base := time.Date(2025, 3, 7, 5, 0, 0, 0, loc)

@@ -16,7 +16,7 @@ func restoreVia(t *testing.T, cfg Config, snap Snapshot) *Timer {
 		t.Fatalf("marshal snapshot: %v", err)
 	}
 	var s Snapshot
-	if err := json.Unmarshal(raw, &s); err != nil {
+	if err = json.Unmarshal(raw, &s); err != nil {
 		t.Fatalf("unmarshal snapshot: %v", err)
 	}
 	rest, err := Restore(cfg, s)

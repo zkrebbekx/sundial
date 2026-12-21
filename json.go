@@ -3,7 +3,7 @@ package sundial
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -28,7 +28,7 @@ func (dt *DayTime) UnmarshalJSON(b []byte) error {
 	case 3, 2:
 		// %d:%d:%d fills what it can; a missing seconds field leaves sec at 0.
 	default:
-		return fmt.Errorf("sundial: invalid DayTime %q", s)
+		return fmt.Errorf("%w DayTime %q", ErrBadValue, s)
 	}
 	*dt = DayTime{Hour: h, Min: m, Sec: sec}
 	return nil
@@ -47,7 +47,7 @@ func (d *Date) UnmarshalJSON(b []byte) error {
 	}
 	var y, m, day int
 	if n, err := fmt.Sscanf(s, "%d-%d-%d", &y, &m, &day); n != 3 || err != nil {
-		return fmt.Errorf("sundial: invalid Date %q", s)
+		return fmt.Errorf("%w Date %q", ErrBadValue, s)
 	}
 	*d = Date{Year: y, Month: time.Month(m), Day: day}
 	return nil
@@ -73,7 +73,7 @@ func (s Schedule) MarshalJSON() ([]byte, error) {
 		for d := range s.Holidays {
 			out.Holidays = append(out.Holidays, d)
 		}
-		sort.Slice(out.Holidays, func(i, j int) bool { return out.Holidays[i].before(out.Holidays[j]) })
+		slices.SortFunc(out.Holidays, Date.compare)
 	}
 	return json.Marshal(out)
 }
@@ -89,7 +89,7 @@ func (s *Schedule) UnmarshalJSON(b []byte) error {
 	if in.Loc != "" {
 		l, err := time.LoadLocation(in.Loc)
 		if err != nil {
-			return fmt.Errorf("%w: load zone %q: %v", ErrBadSchedule, in.Loc, err)
+			return fmt.Errorf("%w: load zone %q: %w", ErrBadSchedule, in.Loc, err)
 		}
 		loc = l
 	}

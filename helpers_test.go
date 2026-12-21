@@ -26,11 +26,9 @@ func stdSchedule(loc *time.Location) Schedule {
 	}
 }
 
-// tsMonday is a Monday: 2026-01-05.
-var tsMonday = struct{ y, m, d int }{2026, 1, 5}
-
 // ts builds an instant dayOff days after the base Monday, at h:m in loc, where
 // dayOff 0=Mon, 1=Tue … 4=Fri, 5=Sat, 6=Sun, 7=next Mon.
 func ts(loc *time.Location, dayOff, h, m int) time.Time {
-	return time.Date(tsMonday.y, time.Month(tsMonday.m), tsMonday.d+dayOff, h, m, 0, 0, loc)
+	// Day 0 is Monday 2026-01-05.
+	return time.Date(2026, time.January, 5+dayOff, h, m, 0, 0, loc)
 }

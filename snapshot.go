@@ -27,14 +27,14 @@ type Snapshot struct {
 	Fired []LevelFiring `json:"fired,omitempty"`
 	// Breached records whether the timer has been observed to breach, and when.
 	Breached   bool      `json:"breached,omitempty"`
-	BreachedAt time.Time `json:"breachedAt,omitempty"`
+	BreachedAt time.Time `json:"breachedAt"`
 }
 
 // PauseSpan is one pause interval inside a [Snapshot]. When Open is true the
 // pause has no resume yet and End is unused.
 type PauseSpan struct {
 	Start time.Time `json:"start"`
-	End   time.Time `json:"end,omitempty"`
+	End   time.Time `json:"end"`
 	Open  bool      `json:"open,omitempty"`
 }
 

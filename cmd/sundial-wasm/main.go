@@ -68,7 +68,7 @@ func register(obj map[string]any, name string, fn func([]byte) (any, error)) {
 	obj[name] = js.FuncOf(func(_ js.Value, args []js.Value) (result any) {
 		defer func() {
 			if r := recover(); r != nil {
-				result = toJS(map[string]any{"error": fmt.Sprintf("panic: %v", r), "code": "panic"})
+				result = toJS(map[string]any{keyError: fmt.Sprintf("panic: %v", r), keyCode: "panic"})
 			}
 		}()
 		out, err := fn(input(args))
@@ -92,9 +92,9 @@ func input(args []js.Value) []byte {
 		return []byte(a.String())
 	case js.TypeUndefined, js.TypeNull:
 		return []byte("{}")
-	default:
-		return []byte(js.Global().Get("JSON").Call("stringify", a).String())
+	case js.TypeBoolean, js.TypeNumber, js.TypeSymbol, js.TypeObject, js.TypeFunction:
 	}
+	return []byte(js.Global().Get("JSON").Call("stringify", a).String())
 }
 
 // toJS marshals a Go value and parses it back into a native JS object so the
@@ -102,35 +102,41 @@ func input(args []js.Value) []byte {
 func toJS(v any) js.Value {
 	b, err := json.Marshal(v)
 	if err != nil {
-		b, _ = json.Marshal(map[string]any{"error": err.Error(), "code": "marshal"})
+		// js.ValueOf converts a map of strings directly, without JSON.
+		return js.ValueOf(map[string]any{keyError: err.Error(), keyCode: "marshal"})
 	}
 	return js.Global().Get("JSON").Call("parse", string(b))
 }
 
 // --- error contract ---------------------------------------------------------
 
+// The fields of the page's {error, code} shape.
+const (
+	keyError = "error"
+	keyCode  = "code"
+)
+
 // errObj renders an error as the page's {error, code} shape.
 func errObj(err error) map[string]any {
-	return map[string]any{"error": err.Error(), "code": errCode(err)}
+	return map[string]any{keyError: err.Error(), keyCode: errCode(err)}
 }
 
-// argErr is a bridge-minted validation error (a malformed time string, an
+// argError is a bridge-minted validation error (a malformed time string, an
 // unparseable date) distinct from a library sentinel. It carries a stable code.
-type argErr struct {
+type argError struct {
 	code string
 	msg  string
 }
 
-func (e *argErr) Error() string { return e.msg }
+func (e *argError) Error() string { return e.msg }
 
-func badArg(code, msg string) error { return &argErr{code: code, msg: msg} }
+func badArg(code, msg string) error { return &argError{code: code, msg: msg} }
 
-// errCode maps an error to a stable string code: a bridge argErr keeps its own
+// errCode maps an error to a stable string code: a bridge argError keeps its own
 // code, and every sundial sentinel is mirrored onto its name. An unrecognised
 // error is "error".
 func errCode(err error) string {
-	var a *argErr
-	if errors.As(err, &a) {
+	if a, ok := errors.AsType[*argError](err); ok {
 		return a.code
 	}
 	switch {
@@ -286,7 +292,7 @@ func buildSchedule(dto scheduleDTO) (sundial.Schedule, *time.Location, error) {
 		return sundial.Schedule{}, nil, err
 	}
 	var week [7][]sundial.Window
-	for d := 0; d < 7; d++ {
+	for d := range 7 {
 		if len(dto.Week[d]) > maxWindowsPerDay {
 			return sundial.Schedule{}, nil, badArg("bad_window", fmt.Sprintf("a day may hold at most %d windows", maxWindowsPerDay))
 		}
@@ -421,7 +427,8 @@ func handleCompute(in []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := applyPauses(t, req.Pauses, loc); err != nil {
+	err = applyPauses(t, req.Pauses, loc)
+	if err != nil {
 		return nil, err
 	}
 
@@ -448,52 +455,63 @@ func handleCompute(in []byte) (any, error) {
 		resp.BreachedAt = bAt.Format(civilLayout)
 	}
 
-	// Per-level firings. reached = the ascending prefix of levels whose
-	// threshold now has passed; crossing instants come from a far-future poll so
+	// Per-level firings: crossing instants come from a far-future poll, so
 	// even pending levels report where they will fire.
 	if len(levels) > 0 {
-		reached := len(t.Fired(now))
-		farBudget := budget
-		if maxLevelAt > farBudget {
-			farBudget = maxLevelAt
-		}
-		far := farInstant(sched, start, req.Pauses, loc, farBudget)
-		all := t.Fired(far)
-		resp.Levels = make([]levelResp, 0, len(levels))
-		for i, lv := range levels {
-			lr := levelResp{
-				Name:      lv.Name,
-				AtSeconds: int64(lv.At / time.Second),
-				Reached:   i < reached,
-			}
-			if i < len(all) {
-				lr.CrossingAt = all[i].At.Format(civilLayout)
-			}
-			resp.Levels = append(resp.Levels, lr)
-		}
+		far := farInstant(sched, start, req.Pauses, loc, max(budget, maxLevelAt))
+		resp.Levels = levelReports(t, levels, now, far)
+	}
+	if resp.Pauses, err = pauseReports(sched, req.Pauses, loc); err != nil {
+		return nil, err
 	}
 
-	// Echo the pauses with the working time each consumes — the amount each
-	// completed pause shifts DueAt later. An open pause shifts nothing yet.
-	resp.Pauses = make([]pauseResp, 0, len(req.Pauses))
-	for i, p := range req.Pauses {
+	return resp, nil
+}
+
+// levelReports reports each level: reached is true for the ascending prefix
+// of levels whose threshold now has passed, and CrossingAt is the instant the
+// far poll saw it fire.
+func levelReports(t *sundial.Timer, levels []sundial.Level, now, far time.Time) []levelResp {
+	reached := len(t.Fired(now))
+	all := t.Fired(far)
+	out := make([]levelResp, 0, len(levels))
+	for i, lv := range levels {
+		lr := levelResp{
+			Name:      lv.Name,
+			AtSeconds: int64(lv.At / time.Second),
+			Reached:   i < reached,
+		}
+		if i < len(all) {
+			lr.CrossingAt = all[i].At.Format(civilLayout)
+		}
+		out = append(out, lr)
+	}
+	return out
+}
+
+// pauseReports echoes the pauses with the working time each consumes — the
+// amount each completed pause shifts DueAt later. An open pause shifts nothing
+// yet.
+func pauseReports(sched sundial.Schedule, pauses []pauseDTO, loc *time.Location) ([]pauseResp, error) {
+	out := make([]pauseResp, 0, len(pauses))
+	for i, p := range pauses {
 		ps, err := parseCivil(fmt.Sprintf("pauses[%d].start", i), p.Start, loc)
 		if err != nil {
 			return nil, err
 		}
 		pr := pauseResp{Start: ps.Format(civilLayout)}
-		if strings.TrimSpace(p.End) != "" {
-			pe, err := parseCivil(fmt.Sprintf("pauses[%d].end", i), p.End, loc)
-			if err != nil {
-				return nil, err
-			}
-			pr.End = pe.Format(civilLayout)
-			pr.WorkingSeconds = int64(sched.Working(ps, pe) / time.Second)
-		} else {
+		if strings.TrimSpace(p.End) == "" {
 			pr.Open = true
+			out = append(out, pr)
+			continue
 		}
-		resp.Pauses = append(resp.Pauses, pr)
+		pe, err := parseCivil(fmt.Sprintf("pauses[%d].end", i), p.End, loc)
+		if err != nil {
+			return nil, err
+		}
+		pr.End = pe.Format(civilLayout)
+		pr.WorkingSeconds = int64(sched.Working(ps, pe) / time.Second)
+		out = append(out, pr)
 	}
-
-	return resp, nil
+	return out, nil
 }
